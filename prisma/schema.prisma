@@ -1,0 +1,365 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql" // or "mysql" based on your preference
+  url      = env("DATABASE_URL")
+}
+
+// User Management
+enum UserRole {
+  SELLER
+  BUYER
+  MODERATOR
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  PENDING_VERIFICATION
+}
+
+model User {
+  id                 String     @id @default(cuid())
+  email              String     @unique
+  phone              String?    @unique
+  password           String
+  firstName          String
+  lastName           String
+  userName           String?     @unique
+  avatar             String?
+  aadharCardImageUrl String?
+  role               UserRole   @default(BUYER)
+  status             UserStatus @default(PENDING_VERIFICATION)
+  isEmailVerified    Boolean    @default(false)
+  isPhoneVerified    Boolean    @default(false)
+
+  // Timestamps
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  lastLoginAt DateTime?
+
+  // Relations
+  otpVerifications  OtpVerification[]
+  sessions          Session[]
+  sellerProfile     SellerProfile?
+  contentFiles      ContentFile[]
+  purchases         Purchase[]
+  moderationActions ModerationAction[]
+  notifications     Notification[]
+
+  @@map("users")
+}
+
+// OTP Verification System
+enum OtpType {
+  EMAIL_VERIFICATION
+  PHONE_VERIFICATION
+  PASSWORD_RESET
+  TWO_FACTOR_AUTH
+}
+
+enum OtpStatus {
+  PENDING
+  VERIFIED
+  EXPIRED
+  FAILED
+}
+
+model OtpVerification {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  otpCode String
+  type    OtpType
+  status  OtpStatus @default(PENDING)
+
+  // Security
+  attempts    Int @default(0)
+  maxAttempts Int @default(3)
+
+  expiresAt  DateTime
+  verifiedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@map("otp_verifications")
+}
+
+// Session Management
+model Session {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  accessToken  String @unique
+  refreshToken String @unique
+
+  // Device info
+  deviceId  String?
+  userAgent String?
+  ipAddress String?
+
+  isActive  Boolean  @default(true)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("sessions")
+}
+
+// Seller Profile
+model SellerProfile {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  businessName String?
+  description  String?
+  website      String?
+
+  // Banking/Payment info
+  paymentDetails Json? // Store encrypted payment information
+
+  // Stats
+  totalSales    Decimal @default(0)
+  totalEarnings Decimal @default(0)
+  rating        Float?
+  reviewCount   Int     @default(0)
+
+  isVerified Boolean   @default(false)
+  verifiedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("seller_profiles")
+}
+
+// Content Management
+enum ContentType {
+  VIDEO
+  AUDIO
+  IMAGE
+  DOCUMENT
+}
+
+enum ContentStatus {
+  DRAFT
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+  SUSPENDED
+  DELETED
+}
+
+model Category {
+  id          String  @id @default(cuid())
+  name        String  @unique
+  description String?
+  slug        String  @unique
+  isActive    Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  contentFiles ContentFile[]
+
+  @@map("categories")
+}
+
+model ContentFile {
+  id          String  @id @default(cuid())
+  title       String
+  description String?
+
+  // File details
+  fileName     String
+  fileSize     BigInt
+  mimeType     String
+  s3Key        String  @unique // S3 object key
+  s3Url        String // S3 URL
+  thumbnailUrl String? // For videos/images
+  duration     Int? // For video/audio in seconds
+
+  type   ContentType
+  status ContentStatus @default(DRAFT)
+
+  // Pricing
+  price    Decimal
+  currency String  @default("USD")
+
+  // SEO & Discovery
+  tags       String[]
+  categoryId String?
+  category   Category? @relation(fields: [categoryId], references: [id])
+
+  // Seller
+  sellerId String
+  seller   User   @relation(fields: [sellerId], references: [id])
+
+  // Stats
+  viewCount     Int @default(0)
+  downloadCount Int @default(0)
+  purchaseCount Int @default(0)
+
+  // Timestamps
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  publishedAt DateTime?
+
+  // Relations
+  purchases         Purchase[]
+  moderationActions ModerationAction[]
+
+  @@map("content_files")
+}
+
+// Purchase System
+enum PurchaseStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+model Purchase {
+  id String @id @default(cuid())
+
+  // Buyer
+  buyerId String
+  buyer   User   @relation(fields: [buyerId], references: [id])
+
+  // Content
+  contentFileId String
+  contentFile   ContentFile @relation(fields: [contentFileId], references: [id])
+
+  // Payment
+  amount   Decimal
+  currency String         @default("USD")
+  status   PurchaseStatus @default(PENDING)
+
+  // Payment processor details
+  paymentIntentId String? // Stripe payment intent ID
+  transactionId   String? // Payment processor transaction ID
+
+  // Access control
+  accessExpiresAt DateTime? // For time-limited access
+  downloadCount   Int       @default(0)
+  maxDownloads    Int? // Limit downloads
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  completedAt DateTime?
+
+  @@unique([buyerId, contentFileId]) // Prevent duplicate purchases
+  @@map("purchases")
+}
+
+// Moderation System
+enum ModerationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  NEEDS_REVISION
+}
+
+enum ActionType {
+  CONTENT_REVIEW
+  USER_SUSPENSION
+  CONTENT_REMOVAL
+  ACCOUNT_VERIFICATION
+}
+
+model ModerationAction {
+  id String @id @default(cuid())
+
+  // Moderator
+  moderatorId String
+  moderator   User   @relation(fields: [moderatorId], references: [id])
+
+  // Target
+  contentFileId String?
+  contentFile   ContentFile? @relation(fields: [contentFileId], references: [id])
+
+  // Action details
+  actionType ActionType
+  status     ModerationStatus @default(PENDING)
+  reason     String?
+  notes      String?
+
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  reviewedAt DateTime?
+
+  @@map("moderation_actions")
+}
+
+// Notification System
+enum NotificationType {
+  PURCHASE_CONFIRMATION
+  CONTENT_APPROVED
+  CONTENT_REJECTED
+  NEW_SALE
+  ACCOUNT_VERIFICATION
+  SYSTEM_ANNOUNCEMENT
+}
+
+model Notification {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  type    NotificationType
+  title   String
+  message String
+  data    Json? // Additional data for the notification
+
+  isRead Boolean   @default(false)
+  readAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("notifications")
+}
+
+// Analytics & Reporting
+model AnalyticsEvent {
+  id String @id @default(cuid())
+
+  eventType String // 'view', 'download', 'purchase', etc.
+  userId    String?
+  contentId String?
+
+  // Event data
+  data Json?
+
+  // Request info
+  ipAddress String?
+  userAgent String?
+  referer   String?
+
+  createdAt DateTime @default(now())
+
+  @@map("analytics_events")
+}
+
+// System Settings
+model SystemSetting {
+  id    String @id @default(cuid())
+  key   String @unique
+  value String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("system_settings")
+}
